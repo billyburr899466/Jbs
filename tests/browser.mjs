@@ -146,8 +146,9 @@ async function firstPasswordFlow() {
  const temp = 'only-in-the-browser-test';
  const next = 'new-worker-passphrase';
  let pending = true, signIns = 0;
+ const tokenExpiry = Math.floor(Date.now()/1000)+3600;
  const jwt = setup => b64({alg:'HS256',typ:'JWT'})+'.'+b64({sub:actor.id,email,role:'authenticated',aud:'authenticated',
-  exp:Math.floor(Date.now()/1000)+3600, ...(setup?{app_metadata:{jbs_password_setup:{}}}:{})})+'.'+Buffer.alloc(32).toString('base64url');
+  exp:tokenExpiry, ...(setup?{app_metadata:{jbs_password_setup:{}}}:{})})+'.'+Buffer.alloc(32).toString('base64url');
  await ctx.route('**/auth/v1/token?grant_type=password', async route => {
   const sent = route.request().postDataJSON();
   assert.equal(sent.email, email);
