@@ -23,3 +23,17 @@ or time edits are included.
    run `JBS_ONLY_CLOCK=1 npm run test:browser`.
 4. After preview verification, apply the additive production migration before
    promoting the app. A rollback of the app does not require deleting records.
+
+## First sign-in with a temporary password
+
+Use a unique, randomly generated password per approved worker and hand it off privately.
+Provision the worker through Supabase Auth Admin (not by inserting auth rows).
+For an owner-verified worker, configure the short-lived temporary password and trusted
+`app_metadata.jbs_password_setup` with `expires_at` (ISO UTC) and `temporary_hash`
+(SHA-256 hex of the random temporary password). Do not enable this for owners.
+Do not use a shared or predictable password or send one without the owner's approval.
+
+The regular sign-in opens the new-password form. The time-clock API denies access
+while setup is pending; only the authenticated worker may finalize it. After saving
+a different password, the browser signs in again rather than using the setup token.
+If the temporary credential expires, the owner should reissue a fresh credential.
