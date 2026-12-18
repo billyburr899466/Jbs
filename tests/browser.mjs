@@ -139,20 +139,20 @@ assert.equal(records[0].scheduled_start,'2026-10-05T09:00:00.000Z');assert.equal
 await capture(page,{path:'test-results/owner-schedule.png'});
 assert.deepEqual(errors,[]);console.log('PASS owner: preview preserves session with no writes; schedule tabs keep drafts and note saves keep existing dates');await ctx.close();}
 async function clockFlow(){
- const employee={id:'0f276e33-a56b-4530-97d6-fe8571ce7576',email:'worker@example.com'};
- const workerToken=b64({alg:'HS256',typ:'JWT'})+'.'+b64({sub:employee.id,exp:Math.floor(Date.now()/1000)+3600})+'.'+Buffer.alloc(32).toString('base64url');
- const worker=await context(false,390);
- await worker.ctx.addInitScript(({workerToken,employee})=>localStorage.setItem('sb-bjmdtxxlzzhxskxkllvt-auth-token',JSON.stringify({access_token:workerToken,refresh_token:'test-refresh',expires_at:Math.floor(Date.now()/1000)+3600,user:employee})),{workerToken,employee});
+ const worker=await context('customer',390);
  let shift=null;
- await worker.ctx.route('**/api/time-clock',async route=>{
-  assert.equal(route.request().headers().authorization,'Bearer '+workerToken);
+ await worker.ctx.route('**/api/time-clock*',async route=>{
+  assert.match(route.request().headers().authorization,/^Bearer /);
+  if(new URL(route.request().url()).searchParams.get('view')==='access')return route.fulfill({json:{allowed:true}});
   if(route.request().method()==='GET')return route.fulfill({json:{name:'Sample Crew',owner:false,open:shift?.clock_out?null:shift,history:shift?[shift]:[]}});
   const body=route.request().postDataJSON();
   if(body.action==='clock-in')shift={id:'5cd77d32-2d9a-45af-b7bf-4dffb7048466',clock_in:new Date().toISOString(),clock_out:null};
   else {assert.equal(body.shiftId,shift.id);shift={...shift,clock_out:new Date().toISOString()};}
   return route.fulfill({json:{shift}});
  });
- await worker.page.goto(url+'/crew/time-clock');
+ await worker.page.goto(url);
+ await worker.page.getByRole('navigation',{name:'Customer navigation'}).getByRole('button',{name:'Time Clock',exact:true}).click();
+ await worker.page.getByRole('navigation',{name:'Crew navigation'}).getByRole('link',{name:'Time Clock',exact:true}).waitFor();
  await worker.page.getByRole('button',{name:'Clock in',exact:true}).click();
  await worker.page.getByText('Clock-in recorded.',{exact:true}).waitFor();
  await worker.page.reload();
@@ -163,10 +163,10 @@ async function clockFlow(){
  assert.deepEqual(worker.errors,[]);
  await worker.ctx.close();
  const customer=await context('customer',390);
- await customer.ctx.route('**/api/time-clock',route=>route.fulfill({status:403,json:{error:'An owner needs to enable time clock access for this email.'}}));
+ await customer.ctx.route('**/api/time-clock*',route=>new URL(route.request().url()).searchParams.has('view')?route.fulfill({json:{allowed:false}}):route.fulfill({status:403,json:{error:'An owner needs to enable time clock access for this email.'}}));
  await customer.page.goto(url);
  await visible(customer.page,'#jbs-customer-upgrade-root');
- assert.equal(await customer.page.locator('[data-owner-action="crew-time-clock"]').count(),0);
+ assert.equal(await customer.page.getByRole('button',{name:'Time Clock',exact:true}).count(),0);
  await customer.page.goto(url+'/crew/time-clock');
  await customer.page.getByText('An owner needs to enable time clock access for this email.').waitFor();
  assert.equal(await customer.page.getByRole('button',{name:'Clock in',exact:true}).count(),0);
@@ -174,8 +174,7 @@ async function clockFlow(){
  const boss=await context(true,390);
  await boss.ctx.route('**/api/time-clock',route=>route.fulfill({json:{name:'Billy',owner:true,open:null,history:[],company:[],roster:[]}}));
  await boss.page.goto(url);
- await click(boss.page,'[data-owner-action="toggle"]');
- await click(boss.page,'[data-owner-action="crew-time-clock"]');
+ await boss.page.getByRole('navigation',{name:'Business navigation'}).getByRole('button',{name:'Time Clock',exact:true}).click();
  await boss.page.getByRole('heading',{name:'Crew timesheets'}).waitFor();
  await boss.page.getByRole('heading',{name:'Crew access'}).waitFor();
  assert.deepEqual(boss.errors,[]);

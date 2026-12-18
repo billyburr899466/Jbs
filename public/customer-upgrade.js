@@ -208,7 +208,54 @@ function setToast(message) {
   setToast.timer = window.setTimeout(() => { state.toast = ''; toast.remove(); }, 4500);
 }
 
+let ownerClockNavObserver;
+const CLOCK_PATH = "/crew/time-clock";
+const clockIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+const crewClockButton = () => `<button type="button" data-action="crew-time-clock"><span>${clockIcon}</span><small>Time Clock</small></button>`;
+
+function attachOwnerClockTab() {
+  const sync = () => {
+    if (!state.owner || state.demo) return;
+    const nav = document.querySelector('nav.owner-nav[aria-label="Business navigation"]');
+    if (!nav || nav.querySelector('[data-owner-clock-tab]')) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.ownerClockTab = "";
+    button.innerHTML = `<span class="nav-icon">${clockIcon}</span><small>Time Clock</small>`;
+    button.addEventListener("click", () => {
+      if (state.owner && !state.demo) window.location.assign(CLOCK_PATH);
+    });
+    nav.append(button);
+  };
+  sync();
+  ownerClockNavObserver?.disconnect();
+  ownerClockNavObserver = new MutationObserver(sync);
+  ownerClockNavObserver.observe(document.body, { childList: true, subtree: true });
+}
+
+async function checkCrewClockTab(session, scope) {
+  if (!session?.access_token) return;
+  try {
+    const response = await fetch('/api/time-clock?view=access', {
+      cache: 'no-store', headers: { Authorization: 'Bearer ' + session.access_token },
+    });
+    const allowed = response.ok && (await response.json()).allowed === true;
+    if (!allowed || scope !== state.scope || state.owner || state.demo) return;
+    state.crewClockAllowed = true;
+    const nav = state.root?.querySelector('.jbs-bottom-nav');
+    if (nav && !nav.querySelector('[data-action="crew-time-clock"]')) {
+      nav.classList.add("jbs-crew-bottom-nav");
+      nav.insertAdjacentHTML('beforeend', crewClockButton());
+    }
+  } catch {
+    // Keep customer navigation available when clock storage is unavailable.
+  }
+}
+
 function resetCustomerScope() {
+  ownerClockNavObserver?.disconnect();
+  document.querySelectorAll('[data-owner-clock-tab]').forEach(button => button.remove());
+  state.crewClockAllowed = false;
   state.scope++;
   window.clearInterval(state.poller);
   window.clearTimeout(subscribeRealtime.timer);
@@ -285,6 +332,7 @@ async function bootCustomer(session) {
     state.session = session;
     state.root?.remove();
     state.root = null;
+    attachOwnerClockTab();
     await mountOwnerTools();
     return;
   }
@@ -296,6 +344,7 @@ async function bootCustomer(session) {
   bindRoot();
   render();
   const scope = state.scope;
+  void checkCrewClockTab(session, scope);
   await loadCustomerData(true);
   if (scope !== state.scope) return;
   applyOpenIntent();
@@ -517,7 +566,7 @@ function renderOwnerTools() {
           </header>
           <div class="jbs-owner-body">
             <div class="jbs-owner-overview"><div><strong>${state.ownerRecords.filter(r=>r.record_type!=='quote'&&!isCompleted(r)).length}</strong><span>Active projects</span></div><div><strong>${state.ownerRecords.filter(r=>r.record_type==='quote').length}</strong><span>Customer quotes</span></div><div><strong>${state.ownerOrders.filter(o=>o.status==='requested').length}</strong><span>Change requests</span></div></div>
-            <div class="jbs-owner-planning"><button data-owner-action="preview-guest">Preview Customer Side</button><button data-owner-action="preview-builder">Live Deck Builder</button><button data-owner-action="preview-paint">Photo Paint Visualizer</button><button data-owner-action="crew-time-clock">Crew Time Clock</button><button data-owner-action="open-xray">X-Ray House · In development</button><button data-owner-action="view-estimate-leads">Website Estimate Requests</button><small>Customer preview uses sample projects. Your owner account stays signed in.</small></div>
+            <div class="jbs-owner-planning"><button data-owner-action="preview-guest">Preview Customer Side</button><button data-owner-action="preview-builder">Live Deck Builder</button><button data-owner-action="preview-paint">Photo Paint Visualizer</button><button data-owner-action="open-xray">X-Ray House · In development</button><button data-owner-action="view-estimate-leads">Website Estimate Requests</button><small>Customer preview uses sample projects. Your owner account stays signed in.</small></div>
             ${state.ownerLoading ? `<div class="jbs-owner-loading"><div class="jbs-spinner"></div><p>Loading customer projects…</p></div>` : ""}
             ${state.ownerDraft.error ? `<div class="jbs-owner-alert">${escapeHtml(state.ownerDraft.error)} <button data-owner-action="refresh">Try again</button></div>` : ""}
             ${!state.ownerLoading && !state.ownerRecords.length ? `<div class="jbs-owner-empty"><h3>No customer records yet</h3><p>Add a customer record in the main owner dashboard, then manage its timeline here.</p></div>` : ""}
@@ -645,7 +694,6 @@ async function handleOwnerClick(event) {
     else if (action === "preview-guest") { startDemo(); return; }
     else if (action === "preview-builder") { startDemo(); openBuilder(); return; }
     else if (action === "preview-paint") { startDemo(); openPaint(); return; }
-    else if (action === "crew-time-clock" && state.owner && !state.demo) { window.location.assign("/crew/time-clock"); return; }
     else if (action === "open-xray" && state.owner && !state.demo) { window.location.assign("/scan-my-project.html"); return; }
     else if (action === "view-estimate-leads" && state.owner && !state.demo) { window.location.assign("/owner-estimate-leads.html"); return; }
     else if (action === "refresh") return await loadOwnerData();
@@ -859,7 +907,7 @@ function pageTitle() {
 function renderBottomNav() {
   const unread = unreadCount();
   return `
-    <nav class="jbs-bottom-nav" aria-label="Customer navigation">
+    <nav class="jbs-bottom-nav${state.crewClockAllowed ? " jbs-crew-bottom-nav" : ""}" aria-label="Customer navigation">
       ${NAV_ITEMS.map(([id, icon, label]) => `
         <button class="${state.view === id ? "active" : ""}" aria-current="${state.view === id ? "page" : "false"}" data-action="nav" data-view="${id}">
           <span aria-hidden="true">${icon}</span>
@@ -867,6 +915,7 @@ function renderBottomNav() {
           ${id === "messages" && unread ? `<b class="jbs-nav-badge">${unread > 99 ? "99+" : unread}</b>` : ""}
         </button>
       `).join("")}
+      ${state.crewClockAllowed && !state.demo ? crewClockButton() : ""}
     </nav>
   `;
 }
@@ -1654,6 +1703,11 @@ async function handleClick(event) {
   const target = event.target.closest("[data-action]");
   if (!target) return;
   const action = target.dataset.action;
+  if (action === "crew-time-clock" && state.crewClockAllowed && !state.demo) {
+    event.preventDefault();
+    window.location.assign(CLOCK_PATH);
+    return;
+  }
   if (action === "close-modal-backdrop" && event.target !== target) return;
   event.preventDefault();
   try {

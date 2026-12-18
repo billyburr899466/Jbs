@@ -1,7 +1,7 @@
 # JB’s crew time clock
 
-Owners open **Crew Time Clock** from the owner workspace. Crew members use
-`/crew/time-clock` with their own verified JB’s app account. An owner must
+Owners and approved crew open **Time Clock** from the app’s bottom bar.
+Crew may also open `/crew/time-clock` directly using their verified JB’s app account. An owner must
 enable the member’s email under **Crew access**. No email is sent on enable.
 Owners see the latest 200 company shifts; workers see their latest 100.
 Punches require internet and use server-side time. No GPS, payroll calculation

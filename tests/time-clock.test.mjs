@@ -56,7 +56,7 @@ function fixture() {
       return query;
     },
   };
-  return (token, body) => timeClock(new Request('https://example.com/api/time-clock', {
+  return (token, body, query = "") => timeClock(new Request('https://example.com/api/time-clock' + query, {
     method: body ? 'POST' : 'GET', headers: token ? { Authorization: 'Bearer ' + token } : {},
     ...(body ? { body: JSON.stringify(body) } : {}),
   }), db);
@@ -95,4 +95,15 @@ test('one open shift, identity-bound clock-out, private history and owner overvi
   const end = await request('alice');
   assert.match(end.headers.get('cache-control'), /no-store/);
   assert.equal((await end.json()).open, null);
+});
+
+test('navigation capability only reports approval, never timesheet data', async () => {
+  const request = fixture();
+  for (const [user, allowed] of [['alice', true], ['customer', false], ['owner', true]]) {
+    const result = await request(user, undefined, '?view=access');
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), { allowed });
+    assert.match(result.headers.get('cache-control'), /no-store/);
+  }
+  assert.equal((await request(null, undefined, '?view=access')).status, 401);
 });

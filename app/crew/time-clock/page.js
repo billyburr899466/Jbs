@@ -111,7 +111,6 @@ export default function TimeClock() {
     <header className={styles.head}>
       <div className={styles.mark} aria-hidden="true">JB</div>
       <div><p className={styles.brand}>JB’s Universal Renovations</p><h1>Crew Time Clock</h1></div>
-      {data?.owner && <a href="/portal">Back to app</a>}
     </header>
     <div className={styles.notice} aria-live="polite">{error || message || (busy ? 'Working…' : '')}</div>
     {!signedIn && !busy && <section className={styles.card}>
@@ -162,5 +161,9 @@ export default function TimeClock() {
         </section>
       </>}
     </>}
+    {data && <nav className={styles.bottomNav} aria-label="Crew navigation">
+      <a href="/portal">Home</a>
+      <a href="/crew/time-clock" aria-current="page">Time Clock</a>
+    </nav>}
   </main>;
 }
