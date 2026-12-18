@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { workDayBounds } from '../lib/clock-day.mjs';
 import { timeClock } from '../lib/time-clock.mjs';
 
 const alice = '00000000-0000-4000-8000-000000000001';
@@ -7,15 +8,16 @@ const bob = '00000000-0000-4000-8000-000000000002';
 const owner = '00000000-0000-4000-8000-000000000003';
 const customer = '00000000-0000-4000-8000-000000000004';
 
-function fixture() {
+function fixture(shifts = []) {
   const rows = {
     jbs_clock_crew: [{ email: 'alice@example.com', name: 'Alice', active: true }, { email: 'bob@example.com', name: 'Bob', active: true }],
-    jbs_clock_shifts: [],
+    jbs_clock_shifts: [...shifts],
   };
   const people = {
     alice: { id: alice, email: 'alice@example.com' },
     bob: { id: bob, email: 'bob@example.com' },
     owner: { id: owner, email: 'billyburr89@gmail.com' },
+    jeremiah: { id: '00000000-0000-4000-8000-000000000005', email: 'jeremiahgrider24@gmail.com' },
     customer: { id: customer, email: 'customer@example.com', user_metadata: { role: 'owner' } },
     unverified: { id: owner, email: 'billyburr89@gmail.com', email_confirmed_at: null },
   };
@@ -27,6 +29,12 @@ function fixture() {
       const query = {
         select() { return this; },
         eq(key, value) { filters.push(row => row[key] === value); return this; },
+        lt(key, value) { filters.push(row => row[key] < value); return this; },
+        or(clause) {
+          const bound = clause.replace('clock_out.is.null,clock_out.gt.', '');
+          filters.push(row => row.clock_out === null || row.clock_out > bound);
+          return this;
+        },
         is(key, value) { return this.eq(key, value); },
         maybeSingle() { one = true; return this; },
         single() { one = true; return this; },
@@ -106,4 +114,29 @@ test('navigation capability only reports approval, never timesheet data', async 
     assert.match(result.headers.get('cache-control'), /no-store/);
   }
   assert.equal((await request(null, undefined, '?view=access')).status, 401);
+});
+
+test('both owners can look up one another and crew by Eastern work date; workers cannot', async () => {
+  const shifts = [
+    { email: 'alice@example.com', clock_in: '2026-03-08T04:00:00.000Z', clock_out: '2026-03-08T08:00:00.000Z' },
+    { email: 'bob@example.com', clock_in: '2026-03-08T12:00:00.000Z', clock_out: '2026-03-08T17:00:00.000Z' },
+    { email: 'alice@example.com', clock_in: '2026-03-08T16:00:00.000Z', clock_out: null },
+    { email: 'alice@example.com', clock_in: '2026-03-09T04:00:00.000Z', clock_out: '2026-03-09T05:00:00.000Z' },
+    { email: 'billyburr89@gmail.com', clock_in: '2026-03-08T10:00:00.000Z', clock_out: '2026-03-08T12:00:00.000Z' },
+    { email: 'jeremiahgrider24@gmail.com', clock_in: '2026-03-08T10:00:00.000Z', clock_out: '2026-03-08T11:00:00.000Z' },
+  ];
+  const request = fixture(shifts);
+  const day = '?view=day&date=2026-03-08';
+  assert.deepEqual(workDayBounds('2026-03-08'), { start: '2026-03-08T05:00:00.000Z', end: '2026-03-09T04:00:00.000Z' });
+  assert.deepEqual(workDayBounds('2026-11-01'), { start: '2026-11-01T04:00:00.000Z', end: '2026-11-02T05:00:00.000Z' });
+  const aliceDay = await (await request('owner', undefined, day + '&email=alice@example.com')).json();
+  assert.equal(aliceDay.minutes, 180);
+  assert.equal(aliceDay.shifts.length, 2);
+  assert.equal(aliceDay.shifts[1].milliseconds, null);
+  assert.equal((await (await request('jeremiah', undefined, day + '&email=billyburr89@gmail.com')).json()).minutes, 120);
+  assert.equal((await (await request('owner', undefined, day + '&email=jeremiahgrider24@gmail.com')).json()).minutes, 60);
+  assert.equal((await request('alice', undefined, day)).status, 403);
+  assert.equal((await request('customer', undefined, day)).status, 403);
+  assert.equal((await request('owner', undefined, '?view=day&date=2026-02-30')).status, 400);
+  assert.equal((await request('owner', undefined, '?view=day&date=2099-12-31')).status, 400);
 });

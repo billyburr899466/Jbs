@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
+import { workDate } from '../../../lib/clock-day.mjs';
 import styles from './time-clock.module.css';
 
 let client;
@@ -12,16 +13,20 @@ function authClient() {
   );
   return client;
 }
-const when = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+const when = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Indiana/Indianapolis' });
 function duration(start, end) {
   const minutes = Math.max(0, Math.floor((new Date(end) - new Date(start)) / 60000));
+  return formatMinutes(minutes);
+}
+function formatMinutes(minutes) {
   return Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm';
 }
 
-async function requestClock(body) {
+async function requestClock(body, query = '', signal) {
   const { data: { session } } = await authClient().auth.getSession();
   if (!session?.access_token) return null;
-  const response = await fetch('/api/time-clock', {
+  const response = await fetch('/api/time-clock' + query, {
+    signal,
     method: body ? 'POST' : 'GET', cache: 'no-store',
     headers: { Authorization: 'Bearer ' + session.access_token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
@@ -38,8 +43,62 @@ function ShiftList({ rows, company = false }) {
       <span>{when.format(new Date(shift.clock_in))}</span>
       <small>{shift.clock_out ? 'Out ' + when.format(new Date(shift.clock_out)) : 'Still on the clock'}</small>
     </div>
-    {shift.clock_out && <strong>{duration(shift.clock_in, shift.clock_out)}</strong>}
+    {shift.clock_out && <strong>{shift.milliseconds == null ? duration(shift.clock_in, shift.clock_out) : formatMinutes(Math.floor(shift.milliseconds / 60000))}</strong>}
   </li>)}</ul>;
+}
+
+function CrewTimesheets({ data }) {
+  const [date, setDate] = useState(() => workDate());
+  const [email, setEmail] = useState('');
+  const [nameFilter, setNameFilter] = useState('');
+  const [result, setResult] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const { company } = data;
+  const people = [...new Map([...company, ...data.roster, ...data.owners]
+    .map(person => [person.email, person])).values()].sort((a, b) => a.name.localeCompare(b.name));
+  const selected = people.find(person => person.email === email);
+  const search = nameFilter.trim().toLowerCase();
+  const visible = people.filter(person => (person.name + ' ' + person.email).toLowerCase().includes(search));
+  useEffect(() => {
+    if (!date) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ view: 'day', date, ...(email ? { email } : {}) });
+    requestClock(undefined, '?' + query.toString(), controller.signal).then(output => {
+      if (!controller.signal.aborted) setResult({ date, email, company, revision,
+        output, error: output ? '' : 'Sign in again to see timesheets.' });
+    }).catch(error => {
+      if (!controller.signal.aborted) setResult({ date, email, company, revision, error: error.message });
+    });
+    return () => controller.abort();
+  }, [date, email, company, revision]);
+  const view = result?.date === date && result?.email === email &&
+    result?.company === company && result?.revision === revision ? result : null;
+  return <section className={styles.card}>
+    <h2>Crew timesheets</h2>
+    <label>Work date<input type="date" min="2000-01-01" max={workDate()} value={date}
+      onChange={event => setDate(event.target.value)} /></label>
+    <label>Find a crew member<input type="search" value={nameFilter}
+      onChange={event => setNameFilter(event.target.value)} placeholder="Name or email" /></label>
+    <div className={styles.personButtons} aria-label="Filter timesheets by worker">
+      <button type="button" aria-pressed={!email} onClick={() => setEmail('')}>All crew</button>
+      {visible.map(person => <button type="button" key={person.email} aria-pressed={email === person.email}
+        title={person.email} onClick={() => setEmail(person.email)}>
+        {person.name}{people.filter(other => other.name === person.name).length > 1 ? ' (' + person.email + ')' : ''}
+      </button>)}
+    </div>
+    {search && !visible.length && <p className={styles.muted}>No matching crew members.</p>}
+    <div className={styles.totals}>
+      <strong>{selected?.name || 'All crew'}</strong>
+      <button type="button" onClick={() => setRevision(n => n + 1)}>Refresh hours</button>
+    </div>
+    <div aria-live="polite">
+      {!date ? <p>Choose a work date.</p> : !view ? <p>Loading hours…</p> : view.error ? <p role="alert">{view.error}</p> : <>
+        <p><strong>{formatMinutes(view.output.minutes)}</strong> logged on this date</p>
+        <p className={styles.muted}>Eastern Time. Open shifts are not included in the total.</p>
+        <ShiftList rows={view.output.shifts} company={!email} />
+      </>}
+    </div>
+  </section>;
 }
 
 export default function TimeClock() {
@@ -48,7 +107,6 @@ export default function TimeClock() {
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [crewFilter, setCrewFilter] = useState('');
   const pending = useRef(true);
 
   async function refresh() {
@@ -137,11 +195,7 @@ export default function TimeClock() {
       </section>
       <section className={styles.card}><h2>My shifts</h2><ShiftList rows={data.history} /></section>
       {data.owner && <>
-        <section className={styles.card}>
-          <h2>Crew timesheets</h2><p>Latest {data.company.length} recorded shifts.</p>
-          <label>Filter by name or email<input value={crewFilter} onChange={event => setCrewFilter(event.target.value)} /></label>
-          <ShiftList company rows={data.company.filter(row => (row.name + ' ' + row.email).toLowerCase().includes(crewFilter.trim().toLowerCase()))} />
-        </section>
+        <CrewTimesheets data={data} />
         <section className={styles.card}>
           <h2>Crew access</h2>
           <p>Add the email the worker uses for their JB’s app account, then share this time clock link with them. No invitation is sent automatically.</p>

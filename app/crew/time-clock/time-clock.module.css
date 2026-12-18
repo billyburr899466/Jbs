@@ -8,3 +8,5 @@
 .bottomNav{position:fixed;z-index:2;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #e7e0d5;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:5px max(10px,calc((100% - 700px)/2)) calc(5px + env(safe-area-inset-bottom));box-shadow:0 -3px 18px #27211a0d}
 .bottomNav a{display:grid;place-items:center;min-height:50px;text-decoration:none;font-weight:750;font-size:.9rem}
 .bottomNav a[aria-current="page"]{color:#503600;border-top:3px solid #b38c39;background:#fcf5e4}
+
+.personButtons{display:flex;flex-wrap:wrap;gap:8px}.personButtons button{max-width:100%;overflow-wrap:anywhere}.personButtons button[aria-pressed=true]{background:#fcf0cc;border-color:#b38c39}.totals{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;border-top:1px solid #e8e4dc;padding-top:8px}
