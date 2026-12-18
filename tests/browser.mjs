@@ -138,6 +138,39 @@ await page.waitForFunction(()=>document.querySelector('[data-owner-field="schedu
 assert.equal(records[0].scheduled_start,'2026-10-05T09:00:00.000Z');assert.equal(records[0].scheduled_end,'2026-10-07T17:00:00.000Z');
 await capture(page,{path:'test-results/owner-schedule.png'});
 assert.deepEqual(errors,[]);console.log('PASS owner: preview preserves session with no writes; schedule tabs keep drafts and note saves keep existing dates');await ctx.close();}
+async function emailedSetupFlow() {
+ const { ctx,page,errors }=await context(false,390);
+ const hash='stable-opaque-email-token-for-crew-setup';
+ const password='crew-chosen-password';
+ let redemptions=0, changes=0;
+ await ctx.route('**/auth/v1/verify',async route=>{
+  assert.deepEqual(route.request().postDataJSON(),{token_hash:hash,type:'recovery'});
+  redemptions++;
+  return route.fulfill({json:{user,access_token:token,refresh_token:'mock-recovery',token_type:'bearer',expires_in:3600},headers:{'access-control-allow-origin':'*'}});
+ });
+ await ctx.route('**/auth/v1/user',async route=>{
+  assert.equal(route.request().method(),'PUT');
+  assert.equal(route.request().postDataJSON().password,password);
+  changes++;
+  return route.fulfill({json:user,headers:{'access-control-allow-origin':'*'}});
+ });
+ await page.goto(url+'/crew/setup#setup='+hash);
+ await page.getByRole('heading',{name:'Choose your password'}).waitFor();
+ assert.equal(redemptions,0);
+ assert.equal(await page.evaluate(()=>location.hash),'');
+ await page.getByLabel('New password',{exact:true}).fill(password);
+ await page.getByLabel('Confirm new password').fill(password);
+ await page.getByRole('button',{name:'Save password'}).click();
+ await page.getByRole('heading',{name:'Your password is saved'}).waitFor();
+ assert.equal(redemptions,1);
+ assert.equal(changes,1);
+ assert.equal(await page.getByRole('link',{name:'Sign in to Time Clock'}).getAttribute('href'),'/crew/time-clock');
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ assert.deepEqual(errors,[]);
+ await ctx.close();
+ console.log('PASS emailed crew setup: no token redemption before submit, password saved, mobile sign-in link');
+}
+
 async function firstPasswordFlow() {
  const worker = await context(false, 390);
  const { ctx, page } = worker;
@@ -185,6 +218,7 @@ async function firstPasswordFlow() {
 }
 
 async function clockFlow(){
+ await emailedSetupFlow();
  await firstPasswordFlow();
  const worker=await context('customer',390);
  let shift=null;
