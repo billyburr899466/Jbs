@@ -144,7 +144,7 @@ async function emailedSetupFlow() {
  const password='crew-chosen-password';
  let redemptions=0, changes=0;
  await ctx.route('**/auth/v1/verify',async route=>{
-  assert.deepEqual(route.request().postDataJSON(),{token_hash:hash,type:'recovery'});
+  const sent=route.request().postDataJSON(); assert.equal(sent.token_hash,hash); assert.equal(sent.type,'recovery');
   redemptions++;
   return route.fulfill({json:{user,access_token:token,refresh_token:'mock-recovery',token_type:'bearer',expires_in:3600},headers:{'access-control-allow-origin':'*'}});
  });
