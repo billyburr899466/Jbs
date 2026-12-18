@@ -138,4 +138,47 @@ await page.waitForFunction(()=>document.querySelector('[data-owner-field="schedu
 assert.equal(records[0].scheduled_start,'2026-10-05T09:00:00.000Z');assert.equal(records[0].scheduled_end,'2026-10-07T17:00:00.000Z');
 await capture(page,{path:'test-results/owner-schedule.png'});
 assert.deepEqual(errors,[]);console.log('PASS owner: preview preserves session with no writes; schedule tabs keep drafts and note saves keep existing dates');await ctx.close();}
-try{await ready();if(!process.env.JBS_ONLY_SCANS){await demoFlow(390);await demoFlow(1365);await customerFlow();await ownerFlow();await xrayFlow(context,url,390,capture);await xrayFlow(context,url,1365,capture);await xrayAppNavigation(context,url);}await reconstructionFlow(context,url,390,capture);await reconstructionFlow(context,url,1365,capture);const denied=await fetch(url+'/api/quote-response',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});assert.equal(denied.status,401);assert.equal((await fetch(url+'/api/owner/xray')).status,401);for(const path of ['/scan-my-project.js','/xray-project.js','/private/xray/workspace.html'])assert.equal((await fetch(url+path)).status,404);const trace=JSON.parse(readFileSync('.next/server/app/api/owner/xray/route.js.nft.json','utf8'));for(const name of ['workspace.html','workspace.js','project.js'])assert.ok(trace.files.some(file=>file.endsWith('/private/xray/'+name)),name+' missing from deployment');console.log('PASS API: unauthenticated quote/lab access rejected; private assets unavailable; owner bundle traced');console.log('JBs 2.5.1 verification complete');}catch(e){console.error(e);if(lastPage)try{console.error('Current view:',(await lastPage.locator('body').innerText({timeout:2000})).slice(-3500));}catch{}process.exitCode=1;}finally{clearTimeout(watchdog);await browser?.close().catch(()=>{});server.kill();}
+async function clockFlow(){
+ const worker=await context('customer',390);
+ let shift=null;
+ await worker.ctx.route('**/api/time-clock*',async route=>{
+  assert.match(route.request().headers().authorization,/^Bearer /);
+  if(new URL(route.request().url()).searchParams.get('view')==='access')return route.fulfill({json:{allowed:true}});
+  if(route.request().method()==='GET')return route.fulfill({json:{name:'Sample Crew',owner:false,open:shift?.clock_out?null:shift,history:shift?[shift]:[]}});
+  const body=route.request().postDataJSON();
+  if(body.action==='clock-in')shift={id:'5cd77d32-2d9a-45af-b7bf-4dffb7048466',clock_in:new Date().toISOString(),clock_out:null};
+  else {assert.equal(body.shiftId,shift.id);shift={...shift,clock_out:new Date().toISOString()};}
+  return route.fulfill({json:{shift}});
+ });
+ await worker.page.goto(url);
+ await worker.page.getByRole('navigation',{name:'Customer navigation'}).getByRole('button',{name:'Time Clock',exact:true}).click();
+ await worker.page.getByRole('navigation',{name:'Crew navigation'}).getByRole('link',{name:'Time Clock',exact:true}).waitFor();
+ await worker.page.getByRole('button',{name:'Clock in',exact:true}).click();
+ await worker.page.getByText('Clock-in recorded.',{exact:true}).waitFor();
+ await worker.page.reload();
+ await worker.page.getByRole('button',{name:'Clock out',exact:true}).click();
+ await worker.page.getByText('Clock-out recorded.',{exact:true}).waitFor();
+ assert.equal(await worker.page.getByRole('heading',{name:'Crew timesheets'}).count(),0);
+ assert.ok(await worker.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ assert.deepEqual(worker.errors,[]);
+ await worker.ctx.close();
+ const customer=await context('customer',390);
+ await customer.ctx.route('**/api/time-clock*',route=>new URL(route.request().url()).searchParams.has('view')?route.fulfill({json:{allowed:false}}):route.fulfill({status:403,json:{error:'An owner needs to enable time clock access for this email.'}}));
+ await customer.page.goto(url);
+ await visible(customer.page,'#jbs-customer-upgrade-root');
+ assert.equal(await customer.page.getByRole('button',{name:'Time Clock',exact:true}).count(),0);
+ await customer.page.goto(url+'/crew/time-clock');
+ await customer.page.getByText('An owner needs to enable time clock access for this email.').waitFor();
+ assert.equal(await customer.page.getByRole('button',{name:'Clock in',exact:true}).count(),0);
+ await customer.ctx.close();
+ const boss=await context(true,390);
+ await boss.ctx.route('**/api/time-clock',route=>route.fulfill({json:{name:'Billy',owner:true,open:null,history:[],company:[],roster:[]}}));
+ await boss.page.goto(url);
+ await boss.page.getByRole('navigation',{name:'Business navigation'}).getByRole('button',{name:'Time Clock',exact:true}).click();
+ await boss.page.getByRole('heading',{name:'Crew timesheets'}).waitFor();
+ await boss.page.getByRole('heading',{name:'Crew access'}).waitFor();
+ assert.deepEqual(boss.errors,[]);
+ await boss.ctx.close();
+ console.log('PASS crew time clock: mobile punches, reload persistence, owner entry and screens, customers excluded');
+}
+try{await ready();if(process.env.JBS_ONLY_CLOCK){await clockFlow();}else{if(!process.env.JBS_ONLY_SCANS){await demoFlow(390);await demoFlow(1365);await customerFlow();await ownerFlow();await xrayFlow(context,url,390,capture);await xrayFlow(context,url,1365,capture);await xrayAppNavigation(context,url);}await reconstructionFlow(context,url,390,capture);await reconstructionFlow(context,url,1365,capture);const denied=await fetch(url+'/api/quote-response',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});assert.equal(denied.status,401);assert.equal((await fetch(url+'/api/owner/xray')).status,401);for(const path of ['/scan-my-project.js','/xray-project.js','/private/xray/workspace.html'])assert.equal((await fetch(url+path)).status,404);const trace=JSON.parse(readFileSync('.next/server/app/api/owner/xray/route.js.nft.json','utf8'));for(const name of ['workspace.html','workspace.js','project.js'])assert.ok(trace.files.some(file=>file.endsWith('/private/xray/'+name)),name+' missing from deployment');console.log('PASS API: unauthenticated quote/lab access rejected; private assets unavailable; owner bundle traced');await clockFlow();console.log('JBs 2.5.1 verification complete');}}catch(e){console.error(e);if(lastPage)try{console.error('Current view:',(await lastPage.locator('body').innerText({timeout:2000})).slice(-3500));}catch{}process.exitCode=1;}finally{clearTimeout(watchdog);await browser?.close().catch(()=>{});server.kill();}

@@ -585,3 +585,9 @@ button { -webkit-tap-highlight-color: transparent; }
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
 
+
+/* Role-specific Time Clock tabs; ordinary customer navigation stays unchanged. */
+nav.owner-nav:has([data-owner-clock-tab]) { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+nav.owner-nav [data-owner-clock-tab] svg { display: block; margin: auto; }
+.jbs-bottom-nav.jbs-crew-bottom-nav { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.jbs-crew-bottom-nav [data-action="crew-time-clock"] svg { display: block; margin: auto; }
