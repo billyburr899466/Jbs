@@ -172,13 +172,29 @@ async function clockFlow(){
  assert.equal(await customer.page.getByRole('button',{name:'Clock in',exact:true}).count(),0);
  await customer.ctx.close();
  const boss=await context(true,390);
- await boss.ctx.route('**/api/time-clock',route=>route.fulfill({json:{name:'Billy',owner:true,open:null,history:[],company:[],roster:[]}}));
+ const calls=[];
+ await boss.ctx.route('**/api/time-clock*',route=>{
+  const p=new URL(route.request().url()).searchParams;
+  if(p.get('view')==='day'){
+   calls.push({date:p.get('date'),email:p.get('email')});
+   return route.fulfill({json:{minutes:p.get('date')==='2026-03-08'&&p.get('email')==='jeremiahgrider24@gmail.com'?135:0,shifts:[]}});
+  }
+  return route.fulfill({json:{name:'Billy',owner:true,open:null,history:[],company:[],
+   roster:[{name:'Sample Crew',email:'sample@example.test',active:true}],
+   owners:[{name:'Billy',email:'billyburr89@gmail.com'},{name:'Jeremiah',email:'jeremiahgrider24@gmail.com'}]}});
+ });
  await boss.page.goto(url);
  await boss.page.getByRole('navigation',{name:'Business navigation'}).getByRole('button',{name:'Time Clock',exact:true}).click();
  await boss.page.getByRole('heading',{name:'Crew timesheets'}).waitFor();
  await boss.page.getByRole('heading',{name:'Crew access'}).waitFor();
+ await boss.page.getByRole('button',{name:'Jeremiah',exact:true}).click();
+ await boss.page.getByLabel('Work date').fill('2026-03-08');
+ await boss.page.getByText('2h 15m',{exact:true}).waitFor();
+ assert.ok(calls.some(call=>call.date==='2026-03-08' && call.email==='jeremiahgrider24@gmail.com'));
+ assert.equal(await boss.page.getByRole('button',{name:'Jeremiah',exact:true}).getAttribute('aria-pressed'),'true');
+ assert.ok(await boss.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  assert.deepEqual(boss.errors,[]);
  await boss.ctx.close();
- console.log('PASS crew time clock: mobile punches, reload persistence, owner entry and screens, customers excluded');
+ console.log('PASS crew time clock: mobile punches, reload persistence, owner person/date totals, customers excluded');
 }
 try{await ready();if(process.env.JBS_ONLY_CLOCK){await clockFlow();}else{if(!process.env.JBS_ONLY_SCANS){await demoFlow(390);await demoFlow(1365);await customerFlow();await ownerFlow();await xrayFlow(context,url,390,capture);await xrayFlow(context,url,1365,capture);await xrayAppNavigation(context,url);}await reconstructionFlow(context,url,390,capture);await reconstructionFlow(context,url,1365,capture);const denied=await fetch(url+'/api/quote-response',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});assert.equal(denied.status,401);assert.equal((await fetch(url+'/api/owner/xray')).status,401);for(const path of ['/scan-my-project.js','/xray-project.js','/private/xray/workspace.html'])assert.equal((await fetch(url+path)).status,404);const trace=JSON.parse(readFileSync('.next/server/app/api/owner/xray/route.js.nft.json','utf8'));for(const name of ['workspace.html','workspace.js','project.js'])assert.ok(trace.files.some(file=>file.endsWith('/private/xray/'+name)),name+' missing from deployment');console.log('PASS API: unauthenticated quote/lab access rejected; private assets unavailable; owner bundle traced');await clockFlow();console.log('JBs 2.5.1 verification complete');}}catch(e){console.error(e);if(lastPage)try{console.error('Current view:',(await lastPage.locator('body').innerText({timeout:2000})).slice(-3500));}catch{}process.exitCode=1;}finally{clearTimeout(watchdog);await browser?.close().catch(()=>{});server.kill();}
