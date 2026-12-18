@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { workDayBounds } from '../lib/clock-day.mjs';
 import { timeClock } from '../lib/time-clock.mjs';
 
@@ -8,7 +9,12 @@ const bob = '00000000-0000-4000-8000-000000000002';
 const owner = '00000000-0000-4000-8000-000000000003';
 const customer = '00000000-0000-4000-8000-000000000004';
 
-function fixture(shifts = []) {
+const onboardingToken = 'test.' + Buffer.from(JSON.stringify({
+  app_metadata: { jbs_password_setup: {} },
+})).toString('base64url') + '.sig';
+const tempForTest = 'temporary-test-password';
+
+function fixture(shifts = [], { setup = false, expired = false } = {}) {
   const rows = {
     jbs_clock_crew: [{ email: 'alice@example.com', name: 'Alice', active: true }, { email: 'bob@example.com', name: 'Bob', active: true }],
     jbs_clock_shifts: [...shifts],
@@ -21,8 +27,24 @@ function fixture(shifts = []) {
     customer: { id: customer, email: 'customer@example.com', user_metadata: { role: 'owner' } },
     unverified: { id: owner, email: 'billyburr89@gmail.com', email_confirmed_at: null },
   };
+  if (setup) {
+    people[onboardingToken] = people.alice;
+    people.alice.app_metadata = { jbs_password_setup: {
+      expires_at: new Date(Date.now() + (expired ? -60_000 : 60_000)).toISOString(),
+      temporary_hash: createHash('sha256').update(tempForTest).digest('hex'),
+    } };
+  }
   const db = {
-    auth: { getUser: async token => ({ data: { user: people[token] ? { email_confirmed_at: '2026-01-01', ...people[token] } : null } }) },
+    auth: {
+      getUser: async token => ({ data: { user: people[token] ? { email_confirmed_at: '2026-01-01', ...people[token] } : null } }),
+      admin: { updateUserById: async (id, info) => {
+        assert.equal(id, alice);
+        assert.equal(info.password, 'independent-worker-chosen-password');
+        assert.equal(info.app_metadata.jbs_password_setup, null);
+        people.alice.app_metadata = info.app_metadata;
+        return { data: { user: people.alice } };
+      } },
+    },
     from(table) {
       let one = false, op, values;
       const filters = [];
@@ -139,4 +161,25 @@ test('both owners can look up one another and crew by Eastern work date; workers
   assert.equal((await request('customer', undefined, day)).status, 403);
   assert.equal((await request('owner', undefined, '?view=day&date=2026-02-30')).status, 400);
   assert.equal((await request('owner', undefined, '?view=day&date=2099-12-31')).status, 400);
+});
+
+
+test('first sign-in only allows password setup, and old session cannot clock in', async () => {
+  const request = fixture([], { setup: true });
+  assert.deepEqual(await (await request(onboardingToken)).json(), { passwordSetupRequired: true });
+  assert.equal((await request(onboardingToken, { action: 'clock-in' })).status, 403);
+  assert.equal((await request(onboardingToken, { action: 'set-first-password', password: tempForTest })).status, 400);
+  assert.equal((await request(onboardingToken, { action: 'set-first-password', password: 'short' })).status, 400);
+  const body = { action: 'set-first-password', password: 'independent-worker-chosen-password' };
+  assert.deepEqual(await (await request(onboardingToken, body)).json(), { passwordSaved: true });
+  assert.equal((await request(onboardingToken, { action: 'clock-in' })).status, 401);
+  assert.equal((await request(onboardingToken, body)).status, 401);
+  assert.equal((await request('alice')).status, 200);
+  assert.equal((await request('bob', body)).status, 400);
+});
+
+test('expired temporary credentials cannot be used to set a password or clock in', async () => {
+  const request = fixture([], { setup: true, expired: true });
+  assert.equal((await request(onboardingToken)).status, 403);
+  assert.equal((await request(onboardingToken, { action: 'clock-in' })).status, 403);
 });

@@ -314,6 +314,10 @@ function startDemo() {
 }
 
 async function bootCustomer(session) {
+  if (session?.user?.app_metadata?.jbs_password_setup != null) {
+    location.replace('/crew/time-clock');
+    return;
+  }
   if (!session?.user) return;
   const email = String(session.user.email || "").toLowerCase();
   const sameAccount = !state.demo && state.session?.user?.id === session.user.id;

@@ -103,6 +103,7 @@ function CrewTimesheets({ data }) {
 
 export default function TimeClock() {
   const [data, setData] = useState(null);
+  const [passwordSetup, setPasswordSetup] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState('');
@@ -113,7 +114,12 @@ export default function TimeClock() {
     const { data: { session } } = await authClient().auth.getSession();
     setSignedIn(Boolean(session));
     setData(null);
-    if (session) setData(await requestClock());
+    setPasswordSetup(false);
+    if (session) {
+      const result = await requestClock();
+      if (result?.passwordSetupRequired) setPasswordSetup(true);
+      else setData(result);
+    }
   }
   async function run(action) {
     if (pending.current) return;
@@ -140,6 +146,24 @@ export default function TimeClock() {
       });
       if (result.error) throw new Error('Could not sign in. Check your verified JB’s email and password.');
       await refresh();
+    });
+  }
+  async function setFirstPassword(event) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const password = String(fields.get('password'));
+    await run(async () => {
+      if (password !== fields.get('confirmPassword')) throw new Error('The passwords do not match.');
+      const { data: { session } } = await authClient().auth.getSession();
+      if (!session?.user?.email) { await refresh(); return; }
+      const result = await requestClock({ action: 'set-first-password', password });
+      if (!result?.passwordSaved) throw new Error('Could not save your password. Try again.');
+      // Establish a fresh session using the worker's new password, not the
+      // earlier access token issued for the temporary credential.
+      const { error } = await authClient().auth.signInWithPassword({ email: session.user.email, password });
+      if (error) await authClient().auth.signOut({ scope: 'local' });
+      await refresh();
+      setMessage(error ? 'Password saved. Sign in with your new password.' : 'Your new password is saved.');
     });
   }
   async function punch() {
@@ -186,6 +210,15 @@ export default function TimeClock() {
         await refresh();
       })}>Sign out</button>
     </div>}
+    {passwordSetup && <section className={styles.card}>
+      <h2>Choose your new password</h2>
+      <p>This is your first sign-in. Save your own password to open Time Clock.</p>
+      <form onSubmit={setFirstPassword}>
+        <label>New password<input name="password" type="password" autoComplete="new-password" minLength={12} required /></label>
+        <label>Confirm new password<input name="confirmPassword" type="password" autoComplete="new-password" minLength={12} required /></label>
+        <button className={styles.primary} type="submit" disabled={busy}>Save password</button>
+      </form>
+    </section>}
     {data && <>
       <section className={styles.card}>
         <p className={styles.eyebrow}>{data.name}</p>

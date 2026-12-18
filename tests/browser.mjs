@@ -138,7 +138,53 @@ await page.waitForFunction(()=>document.querySelector('[data-owner-field="schedu
 assert.equal(records[0].scheduled_start,'2026-10-05T09:00:00.000Z');assert.equal(records[0].scheduled_end,'2026-10-07T17:00:00.000Z');
 await capture(page,{path:'test-results/owner-schedule.png'});
 assert.deepEqual(errors,[]);console.log('PASS owner: preview preserves session with no writes; schedule tabs keep drafts and note saves keep existing dates');await ctx.close();}
+async function firstPasswordFlow() {
+ const worker = await context(false, 390);
+ const { ctx, page } = worker;
+ const email = 'crew-first-sign-in@example.com';
+ const actor = { ...user, email, email_confirmed_at: '2026-01-01' };
+ const temp = 'only-in-the-browser-test';
+ const next = 'new-worker-passphrase';
+ let pending = true, signIns = 0;
+ const jwt = setup => b64({alg:'HS256',typ:'JWT'})+'.'+b64({sub:actor.id,email,role:'authenticated',aud:'authenticated',
+  exp:Math.floor(Date.now()/1000)+3600, ...(setup?{app_metadata:{jbs_password_setup:{}}}:{})})+'.'+Buffer.alloc(32).toString('base64url');
+ await ctx.route('**/auth/v1/token?grant_type=password', async route => {
+  const sent = route.request().postDataJSON();
+  assert.equal(sent.email, email);
+  assert.equal(sent.password, pending ? temp : next);
+  signIns++;
+  await route.fulfill({json:{user:{...actor,app_metadata:pending?{jbs_password_setup:{}}:{}},access_token:jwt(pending),
+   refresh_token:'test-first-refresh',token_type:'bearer',expires_in:3600},headers:{'access-control-allow-origin':'*'}});
+ });
+ await ctx.route('**/api/time-clock',async route=>{
+  assert.equal(route.request().headers().authorization,'Bearer '+jwt(pending));
+  if(route.request().method()==='GET')return route.fulfill({json:pending?{passwordSetupRequired:true}:{name:'Test Crew',owner:false,open:null,history:[]}});
+  assert.deepEqual(route.request().postDataJSON(),{action:'set-first-password',password:next});
+  pending=false;
+  return route.fulfill({json:{passwordSaved:true}});
+ });
+ await page.goto(url+'/crew/time-clock');
+ await page.getByLabel('Email').fill(email);
+ await page.getByLabel('Password',{exact:true}).fill(temp);
+ await page.getByRole('button',{name:'Sign in',exact:true}).click();
+ await page.getByRole('heading',{name:'Choose your new password'}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Clock in',exact:true}).count(),0);
+ await page.getByLabel('New password',{exact:true}).fill(next);
+ await page.getByLabel('Confirm new password').fill('different-passphrase');
+ await page.getByRole('button',{name:'Save password'}).click();
+ await page.getByText('The passwords do not match.').waitFor();
+ await page.getByLabel('Confirm new password').fill(next);
+ await page.getByRole('button',{name:'Save password'}).click();
+ await page.getByRole('button',{name:'Clock in',exact:true}).waitFor();
+ assert.equal(signIns,2);
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ assert.deepEqual(worker.errors,[]);
+ await ctx.close();
+ console.log('PASS first sign-in: temporary password, required change, fresh session, mobile time clock');
+}
+
 async function clockFlow(){
+ await firstPasswordFlow();
  const worker=await context('customer',390);
  let shift=null;
  await worker.ctx.route('**/api/time-clock*',async route=>{
